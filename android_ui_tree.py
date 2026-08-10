@@ -497,8 +497,21 @@ def parse_bounds(bounds: str) -> dict[str, int] | None:
         return None
 
 
-def build_node_dict(node: ET.Element, keep_all: bool, counter: list[int]) -> dict[str, Any]:
-    """只放入 dump 里有、且我们确认的字段。"""
+def build_node_dict(
+    node: ET.Element,
+    keep_all: bool,
+    counter: list[int],
+    depth: int = 0,
+    sibling_index: int = 0,
+    sibling_count: int = 1,
+) -> dict[str, Any]:
+    """只放入 dump 里有、且我们确认的字段。
+
+    depth / siblingIndex / siblingCount 是折叠后树结构里的真实位置，不是猜测：
+    同一个父节点下，siblingIndex 越大通常越晚绘制、越可能盖在上层——但如果代码
+    声明了 elevation / translationZ，实际堆叠顺序会不同，dump 里没有这个字段，
+    UI 上会注明这一点，不冒充成确定结论。
+    """
     counter[0] += 1
     nid = counter[0]
     attrs = node.attrib
@@ -524,9 +537,15 @@ def build_node_dict(node: ET.Element, keep_all: bool, counter: list[int]) -> dic
         "boundsParsed": bounds,
         "package": attrs.get("package") or "",
         "index": attrs.get("index") or "",
+        "depth": depth,
+        "siblingIndex": sibling_index,
+        "siblingCount": sibling_count,
         "states": states,
         "clickable": states.get("clickable", False),
-        "children": [build_node_dict(c, keep_all, counter) for c in kids],
+        "children": [
+            build_node_dict(c, keep_all, counter, depth + 1, i, len(kids))
+            for i, c in enumerate(kids)
+        ],
     }
 
 
@@ -827,6 +846,44 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       background: rgba(61, 214, 140, 0.18);
       z-index: 5;
     }
+    .overlap-note {
+      margin: 0 14px 10px;
+    }
+    .overlap-list {
+      width: min(680px, 90vw);
+      max-height: 60vh;
+      overflow: auto;
+      padding: 0 14px 14px;
+    }
+    .overlap-list .empty {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 20px 4px;
+      text-align: center;
+    }
+    .overlap-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--panel2);
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .overlap-item .pairline {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      word-break: break-all;
+    }
+    .overlap-item .stat {
+      color: var(--muted);
+      font-size: 11px;
+      margin-top: 6px;
+    }
+    .overlap-item .btns {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
     #toast {
       position: fixed;
       bottom: 18px;
@@ -844,9 +901,39 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       z-index: 50;
     }
     #toast.show { opacity: 1; }
+    .github-corner {
+      position: fixed;
+      top: 12px;
+      right: 14px;
+      z-index: 60;
+      color: var(--muted);
+      opacity: 0.75;
+      line-height: 0;
+      transition: opacity .15s, color .15s;
+    }
+    .github-corner:hover { opacity: 1; color: var(--text); }
+    .github-corner svg { width: 26px; height: 26px; display: block; }
   </style>
 </head>
 <body>
+  <a
+    class="github-corner"
+    href="https://github.com/sushushu/android-ui-tree"
+    target="_blank"
+    rel="noopener noreferrer"
+    title="GitHub: sushushu/android-ui-tree"
+  >
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38
+        0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13
+        -.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66
+        .07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15
+        -.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27
+        .68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12
+        .51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48
+        0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </svg>
+  </a>
   <header>
     <div>
       <h1 id="pageTitle">Android UI Tree</h1>
@@ -858,6 +945,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <button type="button" id="btnCollapse" data-i18n="collapseAll">折叠全部</button>
       <button type="button" id="btnExpandLeaves" data-i18n="expandLeaves">展开有文案</button>
       <button type="button" id="btnScreenOverlay" data-i18n="screenOverlay">截图选择控件</button>
+      <button type="button" id="btnOverlapCheck" data-i18n="overlapCheck">检测重叠控件</button>
       <select id="deviceSelect" class="hidden"></select>
       <button type="button" class="primary" id="btnRefresh" data-i18n="refresh">获取最新图层</button>
       <button type="button" class="primary" id="btnCopyPath" data-i18n="copyPath">复制节点路径</button>
@@ -879,6 +967,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <button type="button" id="btnOverlayClose" data-i18n="close">关闭</button>
       </div>
       <div class="overlay-stage" id="overlayStage"></div>
+    </div>
+  </div>
+  <div id="overlapModal" class="overlay-modal hidden">
+    <div class="overlay-panel">
+      <div class="overlay-head">
+        <span data-i18n="overlapTitle">重叠的可点击控件</span>
+        <button type="button" id="btnOverlapClose" data-i18n="close">关闭</button>
+      </div>
+      <p class="note overlap-note" data-i18n="overlapNote">
+        仅按 dump 中的 bounds 计算几何重叠，已排除父子关系（嵌套控件重叠是正常的）。
+        无法从 dump 判断谁真正盖住谁（需要 elevation，dump 没有这个字段），只报告重叠事实。
+      </p>
+      <div class="overlap-list" id="overlapList"></div>
     </div>
   </div>
   <div id="toast"></div>
@@ -904,6 +1005,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         collapseAll: '折叠全部',
         expandLeaves: '展开有文案',
         screenOverlay: '截图选择控件',
+        overlapCheck: '检测重叠控件',
+        overlapTitle: '重叠的可点击控件',
+        overlapNote: '仅按 dump 中的 bounds 计算几何重叠，已排除父子关系（嵌套控件重叠是正常的）。无法从 dump 判断谁真正盖住谁（需要 elevation，dump 没有这个字段），只报告重叠事实。',
+        overlapEmpty: '没有发现几何重叠的可点击控件',
+        overlapCountTpl: '共 {n} 组重叠',
+        overlapArea: '重叠面积',
+        overlapRatio: '占较小控件面积比例',
+        locate: '定位',
         refresh: '获取最新图层',
         refreshing: '获取中…',
         copyPath: '复制节点路径',
@@ -936,6 +1045,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         labTap: 'adb tap（由 bounds 中心生成）',
         labStates: 'states（dump 中为 true 的项）',
         labIndex: 'index',
+        labDepth: '嵌套深度',
+        labSiblingOrder: '同级绘制顺序（第几个 / 共几个）',
+        zOrderNote: '按 dump 中的兄弟顺序推断：序号越大通常越晚绘制、越可能盖在上层。如果代码声明了 elevation / translationZ，实际堆叠顺序会不同——dump 里没有这个字段，这里不冒充结论。',
         previewLab: '截图裁切预览（像素对照，非布局属性）',
         previewHint: '按 dump bounds 裁切 screencap，无圆角/色值/字号结论。',
         copyBtn: '复制',
@@ -946,6 +1058,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         collapseAll: 'Collapse all',
         expandLeaves: 'Expand meaningful',
         screenOverlay: 'Pick on screenshot',
+        overlapCheck: 'Check overlaps',
+        overlapTitle: 'Overlapping clickable views',
+        overlapNote: 'Computed purely from bounds in the dump; ancestor-descendant pairs are excluded (nested clickable views overlapping is normal). The dump has no elevation field, so which view is actually on top cannot be determined — this only reports the geometric overlap.',
+        overlapEmpty: 'No geometric overlap found among clickable views',
+        overlapCountTpl: '{n} overlapping pair(s)',
+        overlapArea: 'overlap area',
+        overlapRatio: 'ratio of smaller view area',
+        locate: 'Locate',
         refresh: 'Refresh layout',
         refreshing: 'Refreshing…',
         copyPath: 'Copy node path',
@@ -978,6 +1098,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         labTap: 'adb tap (derived from bounds center)',
         labStates: 'states (true fields in dump)',
         labIndex: 'index',
+        labDepth: 'nesting depth',
+        labSiblingOrder: 'sibling paint order (nth of total)',
+        zOrderNote: 'Inferred from sibling order in the dump: a higher index is usually drawn later and may sit on top. If the code declares elevation / translationZ, actual stacking can differ — the dump has no such field, so this is not stated as a conclusion.',
         previewLab: 'Screenshot crop preview (pixel reference, not layout data)',
         previewHint: 'Cropped from screencap using dump bounds; no corner/color/font-size conclusion.',
         copyBtn: 'Copy',
@@ -1200,6 +1323,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const sizeLine = bp
         ? `${bp.width} × ${bp.height} px · center ${bp.cx},${bp.cy}`
         : '';
+      const siblingLine = Number.isInteger(n.siblingCount) && n.siblingCount > 0
+        ? `${n.siblingIndex + 1} / ${n.siblingCount}`
+        : '';
 
       const dumpJson = JSON.stringify({
         class: n.classFull || n.class,
@@ -1236,6 +1362,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         ${fieldIfPresent(t('labTap'), adbTap, 'adb tap')}
         ${fieldIfPresent(t('labStates'), states, 'states')}
         ${fieldIfPresent(t('labIndex'), n.index, 'index')}
+        ${fieldIfPresent(t('labDepth'), n.depth, 'depth')}
+        ${siblingLine ? `
+        <div class="field">
+          <div class="lab">
+            <span>${esc(t('labSiblingOrder'))}</span>
+            <button type="button" data-copy="${esc(siblingLine)}" data-label="${esc(t('labSiblingOrder'))}">${esc(t('copyBtn'))}</button>
+          </div>
+          <div class="val">${esc(siblingLine)}</div>
+          <div class="val soft" style="padding-top:0">${esc(t('zOrderNote'))}</div>
+        </div>` : ''}
       `;
       bindCopyButtons(detailEl);
 
@@ -1391,6 +1527,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       Object.keys(s).forEach(k => {
         if (s[k] === true || (k === 'enabled' && s[k] === false)) parts.push(k + '=' + s[k]);
       });
+      // 只有同级不止一个时才标注顺序，避免每行都刷屏；深度已经靠 ASCII 缩进体现，不重复标。
+      if (Number.isInteger(n.siblingCount) && n.siblingCount > 1) {
+        parts.push('z=' + (n.siblingIndex + 1) + '/' + n.siblingCount);
+      }
       return parts.join(' ');
     }
 
@@ -1435,6 +1575,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       lines.push('');
       lines.push(isEn ? 'Target node:' : '目标节点:');
       lines.push('  ' + formatNodeLine(target));
+      if (Number.isInteger(target.siblingCount) && target.siblingCount > 0) {
+        lines.push(
+          '  ' + (isEn ? 'depth=' : '嵌套深度=') + target.depth
+          + ', ' + (isEn ? 'sibling paint order=' : '同级绘制顺序=')
+          + (target.siblingIndex + 1) + '/' + target.siblingCount
+          + (isEn
+            ? ' (higher = usually drawn later/on top; real stacking may differ if elevation/translationZ is set, dump cannot confirm)'
+            : '（数值越大通常越晚绘制/越可能在上层；如果代码声明了 elevation/translationZ，实际堆叠可能不同，dump 无法确认）')
+        );
+      }
       lines.push('');
       lines.push(isEn ? 'Ancestor path (root -> target):' : '父级路径（根 → 目标）:');
       path.forEach((n, i) => {
@@ -1503,6 +1653,105 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       overlayStage.innerHTML = '';
     }
 
+    let ancestorSets = null;
+    function buildAncestorSets() {
+      const sets = new Map();
+      function walkSets(node, ancestors) {
+        sets.set(node.id, new Set(ancestors));
+        const withSelf = ancestors.concat([node.id]);
+        (node.children || []).forEach(c => walkSets(c, withSelf));
+      }
+      DATA.roots.forEach(r => walkSets(r, []));
+      return sets;
+    }
+
+    function isAncestorRelated(aId, bId) {
+      if (!ancestorSets) ancestorSets = buildAncestorSets();
+      const aAncestors = ancestorSets.get(aId);
+      const bAncestors = ancestorSets.get(bId);
+      return (aAncestors && aAncestors.has(bId)) || (bAncestors && bAncestors.has(aId));
+    }
+
+    function rectIntersectArea(a, b) {
+      const left = Math.max(a.left, b.left);
+      const top = Math.max(a.top, b.top);
+      const right = Math.min(a.right, b.right);
+      const bottom = Math.min(a.bottom, b.bottom);
+      if (right <= left || bottom <= top) return 0;
+      return (right - left) * (bottom - top);
+    }
+
+    /**
+     * 只用 dump 里的 bounds 做几何相交计算，排除父子关系（嵌套是正常结构）。
+     * 不推断谁盖住谁——dump 没有 elevation，那是猜测，不是事实。
+     */
+    function findClickableOverlaps() {
+      const nodes = Array.from(byId.values()).filter(n =>
+        n.clickable && n.boundsParsed && n.boundsParsed.width > 0 && n.boundsParsed.height > 0);
+      const results = [];
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const a = nodes[i], b = nodes[j];
+          if (isAncestorRelated(a.id, b.id)) continue;
+          const area = rectIntersectArea(a.boundsParsed, b.boundsParsed);
+          if (area <= 0) continue;
+          const minArea = Math.min(
+            a.boundsParsed.width * a.boundsParsed.height,
+            b.boundsParsed.width * b.boundsParsed.height
+          );
+          const ratio = minArea > 0 ? area / minArea : 0;
+          if (ratio < 0.05) continue; // 忽略仅边缘蹭到的极小重叠，减少噪音
+          results.push({ a, b, area, ratio });
+        }
+      }
+      results.sort((x, y) => y.ratio - x.ratio);
+      return results;
+    }
+
+    function overlapNodeLabel(n) {
+      if (n.resourceIdShort) return n.class + ' #' + n.resourceIdShort;
+      if (n.text) return n.class + ' "' + (n.text.length > 24 ? n.text.slice(0, 24) + '…' : n.text) + '"';
+      return n.class + ' #' + n.id;
+    }
+
+    function jumpToNode(id) {
+      selectNode(id);
+      const el = treeEl.querySelector(`details.node[data-id="${id}"]`);
+      if (el) el.scrollIntoView({ block: 'center' });
+    }
+
+    const overlapModal = document.getElementById('overlapModal');
+    const overlapListEl = document.getElementById('overlapList');
+
+    function showOverlapCheck() {
+      const results = findClickableOverlaps();
+      overlapModal.classList.remove('hidden');
+      if (!results.length) {
+        overlapListEl.innerHTML = `<div class="empty">${esc(t('overlapEmpty'))}</div>`;
+        return;
+      }
+      overlapListEl.innerHTML = results.map((r, i) => `
+        <div class="overlap-item" data-index="${i}">
+          <div class="pairline">A: ${esc(overlapNodeLabel(r.a))} · ${esc(r.a.bounds)}</div>
+          <div class="pairline">B: ${esc(overlapNodeLabel(r.b))} · ${esc(r.b.bounds)}</div>
+          <div class="stat">${esc(t('overlapArea'))} ${Math.round(r.area)} px² · ${esc(t('overlapRatio'))} ${(r.ratio * 100).toFixed(0)}%</div>
+          <div class="btns">
+            <button type="button" class="primary" data-jump="${r.a.id}">${esc(t('locate'))} A</button>
+            <button type="button" class="primary" data-jump="${r.b.id}">${esc(t('locate'))} B</button>
+          </div>
+        </div>`).join('');
+      overlapListEl.querySelectorAll('[data-jump]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          hideOverlapCheck();
+          jumpToNode(Number(btn.getAttribute('data-jump')));
+        });
+      });
+    }
+
+    function hideOverlapCheck() {
+      overlapModal.classList.add('hidden');
+    }
+
     (function fillTitle() {
       const short = DATA.meta.pageName || '';
       const full = DATA.meta.page || '';
@@ -1543,8 +1792,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById('btnScreenOverlay').addEventListener('click', showOverlay);
     document.getElementById('btnOverlayClose').addEventListener('click', hideOverlay);
     overlayModal.addEventListener('click', e => { if (e.target === overlayModal) hideOverlay(); });
+    document.getElementById('btnOverlapCheck').addEventListener('click', showOverlapCheck);
+    document.getElementById('btnOverlapClose').addEventListener('click', hideOverlapCheck);
+    overlapModal.addEventListener('click', e => { if (e.target === overlapModal) hideOverlapCheck(); });
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !overlayModal.classList.contains('hidden')) hideOverlay();
+      if (e.key !== 'Escape') return;
+      if (!overlayModal.classList.contains('hidden')) hideOverlay();
+      if (!overlapModal.classList.contains('hidden')) hideOverlapCheck();
     });
     deviceSelect.addEventListener('change', () => switchDevice(deviceSelect.value));
     document.getElementById('btnLang').addEventListener('click', () => {
@@ -1815,7 +2069,10 @@ def main() -> int:
 
     if want_html:
         counter = [0]
-        forest = [build_node_dict(c, args.all, counter) for c in children]
+        forest = [
+            build_node_dict(c, args.all, counter, 0, i, len(children))
+            for i, c in enumerate(children)
+        ]
         out = Path(args.out) if args.out else default_html_path(serial)
         if not out.is_absolute():
             out = Path.cwd() / out

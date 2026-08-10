@@ -172,6 +172,28 @@ class TestParseActivityFromDumpsysText:
         assert uit._parse_activity_from_dumpsys_text("no useful data here") is None
 
 
+class TestBuildNodeDictZOrder:
+    def test_depth_and_sibling_order_from_flattened_structure(self) -> None:
+        root = make_node(**{"class": "android.widget.FrameLayout", "bounds": "[0,0][100,100]"})
+        first = ET.SubElement(
+            root, "node", {"class": "android.widget.TextView", "text": "a", "bounds": "[0,0][10,10]"}
+        )
+        second = ET.SubElement(
+            root, "node", {"class": "android.widget.TextView", "text": "b", "bounds": "[0,0][10,10]"}
+        )
+        counter = [0]
+        tree = uit.build_node_dict(root, keep_all=False, counter=counter, depth=0, sibling_index=0, sibling_count=1)
+        assert tree["depth"] == 0
+        assert tree["siblingIndex"] == 0
+        assert tree["siblingCount"] == 1
+        assert len(tree["children"]) == 2
+        assert tree["children"][0]["depth"] == 1
+        assert tree["children"][0]["siblingIndex"] == 0
+        assert tree["children"][0]["siblingCount"] == 2
+        assert tree["children"][1]["siblingIndex"] == 1
+        assert tree["children"][1]["siblingCount"] == 2
+
+
 class TestCountNodes:
     def test_counts_self_and_descendants(self) -> None:
         tree = {"id": 1, "children": [{"id": 2, "children": []}, {"id": 3, "children": []}]}

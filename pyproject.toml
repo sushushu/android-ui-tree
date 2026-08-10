@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "android-ui-tree"
+version = "0.1.0"
+description = "Android UIAutomator 图层查看工具：adb dump 转终端树 + 可搜索/可折叠 HTML，方便复制给 AI"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "Android UI Tree Contributors" }]
+keywords = ["android", "adb", "uiautomator", "layout-inspector", "ui-tree"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/sushushu/android-ui-tree"
+Issues = "https://github.com/sushushu/android-ui-tree/issues"
+
+[project.scripts]
+android-ui-tree = "android_ui_tree:main"
+
+[tool.setuptools]
+py-modules = ["android_ui_tree"]

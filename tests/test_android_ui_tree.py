@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 import xml.etree.ElementTree as ET
+
+import pytest
 
 import android_ui_tree as uit
 
@@ -198,3 +201,62 @@ class TestCountNodes:
     def test_counts_self_and_descendants(self) -> None:
         tree = {"id": 1, "children": [{"id": 2, "children": []}, {"id": 3, "children": []}]}
         assert uit.count_nodes(tree) == 3
+
+
+class TestDumpUiXml:
+    def test_uses_valid_xml_when_dump_reports_idle_failure(self, monkeypatch, capsys) -> None:
+        valid_xml = (
+            "<hierarchy rotation=\"0\"><node class=\"android.widget.TextView\" "
+            "text=\"登录\" /></hierarchy>"
+        )
+        calls: list[tuple[str, ...]] = []
+
+        def fake_run_adb(serial: str, *args: str, check: bool = True):
+            calls.append(args)
+            if args[:3] == ("shell", "rm", "-f"):
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[:3] == ("shell", "uiautomator", "dump"):
+                return subprocess.CompletedProcess(
+                    args, 137, "", "ERROR: could not get idle state."
+                )
+            return subprocess.CompletedProcess(args, 0, valid_xml, "")
+
+        monkeypatch.setattr(uit, "run_adb", fake_run_adb)
+        xml_text, serial = uit.dump_ui_xml("test-device")
+
+        assert xml_text == valid_xml
+        assert serial == "test-device"
+        assert calls[0] == ("shell", "rm", "-f", uit.REMOTE_DUMP)
+        assert "继续使用" in capsys.readouterr().err
+
+    def test_rejects_invalid_xml_after_dump_failure(self, monkeypatch) -> None:
+        def fake_run_adb(serial: str, *args: str, check: bool = True):
+            if args[:3] == ("shell", "rm", "-f"):
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[:3] == ("shell", "uiautomator", "dump"):
+                return subprocess.CompletedProcess(args, 1, "", "permission denied")
+            return subprocess.CompletedProcess(args, 0, "not xml", "")
+
+        monkeypatch.setattr(uit, "run_adb", fake_run_adb)
+        with pytest.raises(SystemExit) as error:
+            uit.dump_ui_xml("test-device")
+
+        assert error.value.code == 1
+
+    def test_accepts_successful_dump_when_cleanup_fails(self, monkeypatch) -> None:
+        valid_xml = "<hierarchy rotation=\"0\"><node /></hierarchy>"
+
+        def fake_run_adb(serial: str, *args: str, check: bool = True):
+            if args[:3] == ("shell", "rm", "-f"):
+                return subprocess.CompletedProcess(args, 1, "", "permission denied")
+            if args[:3] == ("shell", "uiautomator", "dump"):
+                return subprocess.CompletedProcess(
+                    args, 0, "UI hierchary dumped to: " + uit.REMOTE_DUMP, ""
+                )
+            return subprocess.CompletedProcess(args, 0, valid_xml, "")
+
+        monkeypatch.setattr(uit, "run_adb", fake_run_adb)
+        xml_text, serial = uit.dump_ui_xml("test-device")
+
+        assert xml_text == valid_xml
+        assert serial == "test-device"

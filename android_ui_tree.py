@@ -149,6 +149,34 @@ def run_adb_bytes(serial: str, *args: str) -> subprocess.CompletedProcess[bytes]
     return subprocess.run(adb_prefix(serial) + list(args), check=False, capture_output=True)
 
 
+def clear_remote_dump(serial: str) -> bool:
+    """Remove the previous dump so a failed dump cannot reuse stale XML."""
+    result = run_adb(serial, "shell", "rm", "-f", REMOTE_DUMP, check=False)
+    if result.returncode != 0:
+        print(
+            f"# 无法清理旧的 UI XML (serial={serial}, path={REMOTE_DUMP}, "
+            f"rc={result.returncode})，不会使用失败后的残留文件。",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
+def read_remote_dump_xml(serial: str) -> str | None:
+    """Read and validate the XML produced by uiautomator."""
+    pull = run_adb(serial, "exec-out", "cat", REMOTE_DUMP, check=False)
+    xml_text = pull.stdout or ""
+    if not xml_text.strip().startswith("<"):
+        return None
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    if root.tag != "hierarchy":
+        return None
+    return xml_text
+
+
 def list_devices() -> list[str]:
     try:
         out = subprocess.run(
@@ -198,6 +226,7 @@ def resolve_serial(serial: str) -> str:
 def dump_ui_xml(serial: str) -> tuple[str, str]:
     serial = resolve_serial(serial)
     # /sdcard 在部分设备上会报告 dumped，但实际不落文件；shell 临时目录可靠。
+    dump_was_cleared = clear_remote_dump(serial)
     dump = None
     combined = ""
     max_attempts = len(DUMP_RETRY_DELAYS) + 1
@@ -211,13 +240,7 @@ def dump_ui_xml(serial: str) -> tuple[str, str]:
 
         retryable = "could not get idle state" in combined.lower()
         if not retryable or attempt == max_attempts - 1:
-            print(
-                f"uiautomator dump 失败 (serial={serial}, attempts={attempt + 1}, "
-                f"rc={dump.returncode}):\n"
-                f"stdout: {dump.stdout}\nstderr: {dump.stderr}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
+            break
 
         delay = DUMP_RETRY_DELAYS[attempt]
         print(
@@ -234,17 +257,24 @@ def dump_ui_xml(serial: str) -> tuple[str, str]:
         )
         raise SystemExit(1)
 
-    pull = run_adb(serial, "exec-out", "cat", REMOTE_DUMP, check=False)
-    xml_text = pull.stdout or ""
-    if not xml_text.strip().startswith("<"):
+    dump_ok = dump.returncode == 0 and "dumped" in combined.lower()
+    xml_text = read_remote_dump_xml(serial)
+    if xml_text is None or (not dump_ok and not dump_was_cleared):
         print(
-            f"读不到 UI XML (serial={serial}, path={REMOTE_DUMP}, rc={pull.returncode})。\n"
-            f"dump 输出: {combined}\n"
-            f"cat stderr: {pull.stderr}",
+            f"uiautomator dump 失败 (serial={serial}, attempts={attempt + 1}, "
+            f"rc={dump.returncode})，且没有获得可解析的 UI XML。\n"
+            f"dump 输出: {combined}\n",
             file=sys.stderr,
         )
         raise SystemExit(1)
 
+    if not dump_ok:
+        print(
+            f"# uiautomator dump 返回异常 (serial={serial}, attempts={attempt + 1}, "
+            f"rc={dump.returncode})，但已获得可解析的 UI XML，继续使用。\n"
+            f"# dump 输出: {combined.strip() or '(empty)'}",
+            file=sys.stderr,
+        )
     print(f"# device={serial}  nodes from uiautomator dump", file=sys.stderr)
     return xml_text, serial
 
